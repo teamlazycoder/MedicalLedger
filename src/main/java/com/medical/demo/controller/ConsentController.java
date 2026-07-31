@@ -23,6 +23,7 @@ import java.util.List;
 @RequestMapping("/api/v1/consents")
 @RequiredArgsConstructor
 @Tag(name = "Consent", description = "Consent management APIs")
+@CrossOrigin(origins = "*", allowedHeaders = "*", methods = {RequestMethod.GET, RequestMethod.POST, RequestMethod.PUT, RequestMethod.DELETE, RequestMethod.OPTIONS})
 public class ConsentController {
 
     private final ConsentService consentService;
@@ -34,7 +35,7 @@ public class ConsentController {
             @PathVariable Long id,
             @Valid @RequestBody ConsentGrantRequest request,
             @AuthenticationPrincipal User currentUser) {
-        // ✅ Fix: consentService.grantConsent returns ConsentPolicy, not ConsentService
+
         var consent = consentService.grantConsent(id, request, currentUser);
         ConsentResponse response = consentService.getConsentDetails(consent.getId());
         return ResponseEntity.ok(ApiResponse.success("Consent granted successfully", response));
@@ -47,7 +48,7 @@ public class ConsentController {
             @PathVariable Long patientId,
             @PathVariable Long consentId,
             @AuthenticationPrincipal User currentUser) {
-        // ✅ Fix: consentService.revokeConsent returns ConsentPolicy, not ConsentService
+
         var consent = consentService.revokeConsent(consentId, patientId, currentUser);
         ConsentResponse response = consentService.getConsentDetails(consent.getId());
         return ResponseEntity.ok(ApiResponse.success("Consent revoked successfully", response));

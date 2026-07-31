@@ -38,7 +38,7 @@ public class Patient extends BaseEntity {
     @Column(length = 10)
     private String gender;
 
-    @Column(name = "blood_type", length = 5)
+    @Column(name = "blood_type", length = 10)  // Change from 5 to 10
     private String bloodType;
 
     @Column(name = "contact_number", length = 20)

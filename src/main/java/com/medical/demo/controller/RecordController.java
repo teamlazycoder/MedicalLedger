@@ -23,6 +23,7 @@ import java.util.List;
 @RequestMapping("/api/v1/records")
 @RequiredArgsConstructor
 @Tag(name = "Medical Records", description = "Medical record management APIs")
+@CrossOrigin(origins = "*", allowedHeaders = "*", methods = {RequestMethod.GET, RequestMethod.POST, RequestMethod.PUT, RequestMethod.DELETE, RequestMethod.OPTIONS})
 public class RecordController {
 
     private final RecordService recordService;

@@ -20,6 +20,7 @@ import java.util.stream.Collectors;
 @RequestMapping("/api/v1/audit")
 @RequiredArgsConstructor
 @Tag(name = "Audit", description = "Audit log management APIs")
+@CrossOrigin(origins = "*", allowedHeaders = "*", methods = {RequestMethod.GET, RequestMethod.POST, RequestMethod.PUT, RequestMethod.DELETE, RequestMethod.OPTIONS})
 public class AuditController {
 
     private final AuditService auditService;

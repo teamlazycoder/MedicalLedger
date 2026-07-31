@@ -26,6 +26,7 @@ import java.util.List;
 @RequestMapping("/api/v1/patients")
 @RequiredArgsConstructor
 @Tag(name = "Patient", description = "Patient management APIs")
+@CrossOrigin(origins = "*", allowedHeaders = "*", methods = {RequestMethod.GET, RequestMethod.POST, RequestMethod.PUT, RequestMethod.DELETE, RequestMethod.OPTIONS})
 public class PatientController {
 
     private final PatientService patientService;

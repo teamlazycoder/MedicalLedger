@@ -22,16 +22,15 @@ public class CustomUserDetailsService implements UserDetailsService {
     @Transactional(readOnly = true)
     public UserDetails loadUserByUsername(String email) throws UsernameNotFoundException {
         User user = userRepository.findByEmail(email)
-                .orElseThrow(() -> new UsernameNotFoundException(
-                        "User not found with email: " + email));
+                .orElseThrow(() -> new UsernameNotFoundException("User not found with email: " + email));
 
         return new org.springframework.security.core.userdetails.User(
-                user.getUsername(),
+                user.getEmail(),
                 user.getPasswordHash(),
-                user.getIsActive(),
-                true,
-                true,
-                !user.getIsActive(),
+                user.getIsActive() != null && user.getIsActive(),
+                true,  // accountNonExpired
+                true,  // credentialsNonExpired
+                true,  // accountNonLocked (FIXED: was !user.getIsActive())
                 Collections.singletonList(new SimpleGrantedAuthority("ROLE_" + user.getRole().name()))
         );
     }

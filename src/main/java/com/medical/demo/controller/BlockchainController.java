@@ -16,6 +16,7 @@ import java.util.Map;
 @RequestMapping("/api/v1/blockchain")
 @RequiredArgsConstructor
 @Tag(name = "Blockchain", description = "Blockchain verification APIs")
+@CrossOrigin(origins = "*", allowedHeaders = "*", methods = {RequestMethod.GET, RequestMethod.POST, RequestMethod.PUT, RequestMethod.DELETE, RequestMethod.OPTIONS})
 public class BlockchainController {
 
     private final BlockchainService blockchainService;
