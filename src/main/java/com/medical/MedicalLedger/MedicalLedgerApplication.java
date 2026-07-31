@@ -8,6 +8,7 @@ public class MedicalLedgerApplication {
 
 	public static void main(String[] args) {
 		SpringApplication.run(MedicalLedgerApplication.class, args);
+		System.out.println("Hello World");
 	}
 
 }
