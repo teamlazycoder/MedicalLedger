@@ -9,19 +9,20 @@ import com.medical.demo.model.*;
 import com.medical.demo.model.enums.AccessAction;
 import com.medical.demo.model.enums.Role;
 import com.medical.demo.repository.*;
+import com.medical.demo.service.audit.AuditService;
 import com.medical.demo.service.consent.ConsentService;
 import com.medical.demo.service.events.EventPublisher;
-import jakarta.servlet.http.HttpServletRequest;
+import com.medical.demo.service.storage.IPFSService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
-import java.time.LocalDateTime;
-import java.util.*;
+import java.util.List;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -32,22 +33,26 @@ public class RecordServiceImpl implements RecordService {
     private final MedicalRecordRepository recordRepository;
     private final PatientRepository patientRepository;
     private final DoctorRepository doctorRepository;
-    private final AuditLogRepository auditLogRepository;
     private final ConsentService consentService;
-    private final RecordEncryptionService encryptionService;
+    private final AuditService auditService;
+    private final IPFSService ipfsService;
     private final EventPublisher eventPublisher;
-    private final HttpServletRequest request;
-
-    @Value("${app.encryption.enabled:true}")
-    private boolean encryptionEnabled;
+    private final RecordEncryptionService encryptionService;
 
     @Override
     @Transactional
-    public MedicalRecord uploadRecord(RecordUploadRequest uploadRequest, User currentUser) {
-        Patient patient = patientRepository.findById(uploadRequest.getPatientId())
+    public RecordResponse uploadRecord(RecordUploadRequest request, User currentUser) {
+        log.info("Uploading medical record for patient: {}", request.getPatientId());
+
+        Patient patient = patientRepository.findById(request.getPatientId())
                 .orElseThrow(() -> new ResourceNotFoundException("Patient not found"));
 
-        // Verify consent if doctor is uploading
+        // Check if current user has permission
+        if (currentUser.getRole() == Role.PATIENT &&
+                !patient.getUser().getId().equals(currentUser.getId())) {
+            throw new UnauthorizedAccessException("You can only upload records for yourself");
+        }
+
         if (currentUser.getRole() == Role.DOCTOR) {
             Doctor doctor = doctorRepository.findByUserId(currentUser.getId())
                     .orElseThrow(() -> new ResourceNotFoundException("Doctor profile not found"));
@@ -57,111 +62,115 @@ public class RecordServiceImpl implements RecordService {
             }
         }
 
-        MultipartFile file = uploadRequest.getFile();
-
-        // Encrypt file content if enabled
-        String encryptionKey = UUID.randomUUID().toString();
-        byte[] fileContent;
         try {
-            fileContent = encryptionEnabled ?
-                    encryptionService.encrypt(file.getBytes(), encryptionKey).getBytes() :
-                    file.getBytes();
+            // Encrypt file before uploading to IPFS
+            MultipartFile file = request.getFile();
+            byte[] fileBytes = file.getBytes();
+            String encryptionKey = encryptionService.generateEncryptionKey();
+            byte[] encryptedData = encryptionService.encryptFile(fileBytes, encryptionKey);
+
+            // Upload to IPFS (simulated for hackathon)
+            String ipfsHash = ipfsService.uploadFile(encryptedData);
+
+            // Generate blockchain transaction ID
+            String blockchainTxId = "tx_" + System.currentTimeMillis() + "_" +
+                    patient.getId() + "_" + request.getRecordType();
+
+            MedicalRecord record = new MedicalRecord();
+            record.setPatient(patient);
+            record.setRecordType(request.getRecordType());
+            record.setFileName(file.getOriginalFilename());
+            record.setFileSize(file.getSize());
+            record.setIpfsHash(ipfsHash);
+            record.setEncryptionKey(encryptionKey);
+            record.setBlockchainTxId(blockchainTxId);
+            record.setDescription(request.getDescription());
+            record.setDiagnosis(request.getDiagnosis());
+            record.setTreatment(request.getTreatment());
+
+            if (currentUser.getRole() == Role.DOCTOR) {
+                Doctor doctor = doctorRepository.findByUserId(currentUser.getId()).get();
+                record.setDoctor(doctor);
+            }
+
+            record = recordRepository.save(record);
+
+            // Log audit
+            auditService.logAccess(record, patient, currentUser, AccessAction.UPLOAD, "Record uploaded");
+
+            // Publish event
+            eventPublisher.publishRecordUploadedEvent(record);
+
+            log.info("Medical record uploaded successfully. ID: {}, IPFS: {}", record.getId(), ipfsHash);
+            return mapToRecordResponse(record);
+
         } catch (IOException e) {
-            throw new BusinessException("Failed to process file: " + e.getMessage());
+            log.error("Failed to process file upload", e);
+            throw new BusinessException("Failed to process file upload: " + e.getMessage());
         }
-
-        // Generate IPFS hash (simulated for hackathon)
-        String ipfsHash = generateIpfsHash(file.getOriginalFilename(), fileContent);
-
-        // Create medical record
-        MedicalRecord record = new MedicalRecord();
-        record.setPatient(patient);
-        record.setDoctor(currentUser.getRole() == Role.DOCTOR ?
-                doctorRepository.findByUserId(currentUser.getId()).orElse(null) : null);
-        record.setRecordType(uploadRequest.getRecordType());
-        record.setFileName(file.getOriginalFilename());
-        record.setFileSize(file.getSize());
-        record.setIpfsHash(ipfsHash);
-        record.setEncryptionKey(encryptionKey);
-        record.setDescription(uploadRequest.getDescription());
-        record.setDiagnosis(uploadRequest.getDiagnosis());
-        record.setTreatment(uploadRequest.getTreatment());
-        record.setBlockchainTxId(generateBlockchainTxId());
-
-        record = recordRepository.save(record);
-
-        // Create audit log
-        createAuditLog(record, patient, currentUser, AccessAction.UPLOAD);
-
-        // Publish event
-        eventPublisher.publishRecordUploadedEvent(record);
-
-        log.info("Medical record uploaded: {} for patient: {}", record.getId(), patient.getId());
-        return record;
     }
 
     @Override
     public MedicalRecord getRecordById(Long id) {
         return recordRepository.findById(id)
+                .filter(record -> !record.getIsDeleted())
                 .orElseThrow(() -> new ResourceNotFoundException("Record not found with id: " + id));
     }
 
     @Override
+    @Cacheable(value = "recordDetails", key = "#id")
     public RecordResponse getRecordDetails(Long id) {
         MedicalRecord record = getRecordById(id);
-        if (record.getIsDeleted()) {
-            throw new ResourceNotFoundException("Record has been deleted");
-        }
         return mapToRecordResponse(record);
     }
 
     @Override
-    public List<MedicalRecord> getPatientRecords(Long patientId, User currentUser) {
+    public List<RecordResponse> getPatientRecords(Long patientId, User currentUser) {
         Patient patient = patientRepository.findById(patientId)
                 .orElseThrow(() -> new ResourceNotFoundException("Patient not found"));
 
-        // Verify access rights
-        if (currentUser.getRole() == Role.PATIENT) {
-            Patient currentPatient = patientRepository.findByUserId(currentUser.getId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Patient profile not found"));
-            if (!currentPatient.getId().equals(patientId)) {
-                throw new UnauthorizedAccessException("Cannot access another patient's records");
-            }
-        } else if (currentUser.getRole() == Role.DOCTOR) {
+        // Check authorization
+        if (currentUser.getRole() == Role.PATIENT &&
+                !patient.getUser().getId().equals(currentUser.getId())) {
+            throw new UnauthorizedAccessException("You can only view your own records");
+        }
+
+        if (currentUser.getRole() == Role.DOCTOR) {
             Doctor doctor = doctorRepository.findByUserId(currentUser.getId())
                     .orElseThrow(() -> new ResourceNotFoundException("Doctor profile not found"));
-            if (!consentService.verifyConsent(patientId, doctor.getId())) {
-                throw new UnauthorizedAccessException("No active consent to view records");
+
+            if (!consentService.verifyConsent(patient.getId(), doctor.getId())) {
+                throw new UnauthorizedAccessException("No active consent to view records for this patient");
             }
         }
 
-        // Update access count
-        List<MedicalRecord> records = recordRepository.findByPatientIdAndIsDeletedFalse(patientId);
-        records.forEach(record -> {
-            record.setAccessCount(record.getAccessCount() + 1);
-            recordRepository.save(record);
+        // Log audit for viewing records
+        auditService.logAccess(null, patient, currentUser, AccessAction.VIEW, "Viewed patient records list");
 
-            // Create audit log for each record viewed
-            createAuditLog(record, patient, currentUser, AccessAction.VIEW);
-        });
-
-        return records;
+        return recordRepository.findByPatientIdAndIsDeletedFalse(patientId)
+                .stream()
+                .map(this::mapToRecordResponse)
+                .collect(Collectors.toList());
     }
 
     @Override
-    public List<MedicalRecord> getDoctorRecords(Long doctorId) {
-        Doctor doctor = doctorRepository.findById(doctorId)
-                .orElseThrow(() -> new ResourceNotFoundException("Doctor not found"));
-        return recordRepository.findByDoctorIdAndIsDeletedFalse(doctorId);
+    public List<RecordResponse> getDoctorRecords(Long doctorId) {
+        return recordRepository.findByDoctorIdAndIsDeletedFalse(doctorId)
+                .stream()
+                .map(this::mapToRecordResponse)
+                .collect(Collectors.toList());
     }
 
     @Override
     @Transactional
-    public MedicalRecord updateRecord(Long id, MedicalRecord recordDetails, User currentUser) {
+    @CacheEvict(value = "recordDetails", key = "#id")
+    public RecordResponse updateRecord(Long id, MedicalRecord recordDetails, User currentUser) {
         MedicalRecord record = getRecordById(id);
 
-        // Verify access
-        verifyRecordAccess(record, currentUser, AccessAction.UPDATE);
+        // Authorization check
+        if (currentUser.getRole() == Role.PATIENT) {
+            throw new UnauthorizedAccessException("Patients cannot update medical records");
+        }
 
         record.setDescription(recordDetails.getDescription());
         record.setDiagnosis(recordDetails.getDiagnosis());
@@ -169,107 +178,80 @@ public class RecordServiceImpl implements RecordService {
 
         record = recordRepository.save(record);
 
-        createAuditLog(record, record.getPatient(), currentUser, AccessAction.UPDATE);
+        // Log audit
+        auditService.logAccess(record, record.getPatient(), currentUser, AccessAction.UPDATE, "Record updated");
 
-        log.info("Medical record updated: {}", record.getId());
-        return record;
+        return mapToRecordResponse(record);
     }
 
     @Override
     @Transactional
+    @CacheEvict(value = "recordDetails", key = "#id")
     public void deleteRecord(Long id, User currentUser) {
         MedicalRecord record = getRecordById(id);
 
-        verifyRecordAccess(record, currentUser, AccessAction.DELETE);
-
+        // Soft delete
         record.setIsDeleted(true);
         recordRepository.save(record);
 
-        createAuditLog(record, record.getPatient(), currentUser, AccessAction.DELETE);
+        // Log audit
+        auditService.logAccess(record, record.getPatient(), currentUser, AccessAction.DELETE, "Record deleted");
 
-        log.info("Medical record soft deleted: {}", record.getId());
+        log.info("Record soft deleted: {}", id);
     }
 
     @Override
-    public boolean verifyRecordOnBlockchain(Long recordId) {
-        MedicalRecord record = getRecordById(recordId);
+    public RecordResponse verifyRecordOnBlockchain(Long id) {
+        MedicalRecord record = getRecordById(id);
 
-        // Simulated blockchain verification
-        String storedHash = record.getIpfsHash();
-        String blockchainTxId = record.getBlockchainTxId();
+        // Simulate blockchain verification
+        boolean isAuthentic = record.getBlockchainTxId() != null;
 
-        // In a real implementation, this would query the blockchain
-        boolean isValid = blockchainTxId != null && !blockchainTxId.isEmpty();
+        RecordResponse response = mapToRecordResponse(record);
+        // In a real implementation, we would verify the hash on the blockchain
 
-        log.info("Record verification: {} - Valid: {}", recordId, isValid);
-        return isValid;
+        return response;
     }
 
     @Override
     public byte[] downloadRecord(Long id, User currentUser) {
         MedicalRecord record = getRecordById(id);
 
-        verifyRecordAccess(record, currentUser, AccessAction.DOWNLOAD);
+        // Authorization check
+        Patient patient = record.getPatient();
+        if (currentUser.getRole() == Role.PATIENT &&
+                !patient.getUser().getId().equals(currentUser.getId())) {
+            throw new UnauthorizedAccessException("You can only download your own records");
+        }
 
-        // In a real implementation, this would fetch from IPFS and decrypt
-        // For hackathon, return simulated content
-        String content = "Medical Record Content for ID: " + id +
-                "\nPatient: " + record.getPatient().getFirstName() + " " + record.getPatient().getLastName() +
-                "\nType: " + record.getRecordType() +
-                "\nDescription: " + record.getDescription() +
-                "\nBlockchain TX: " + record.getBlockchainTxId();
+        // Increment access count
+        record.setAccessCount(record.getAccessCount() + 1);
+        recordRepository.save(record);
 
-        createAuditLog(record, record.getPatient(), currentUser, AccessAction.DOWNLOAD);
+        // Log audit
+        auditService.logAccess(record, patient, currentUser, AccessAction.DOWNLOAD, "Record downloaded");
 
-        return content.getBytes();
+        try {
+            // Download from IPFS and decrypt
+            byte[] encryptedData = ipfsService.downloadFile(record.getIpfsHash());
+            return encryptionService.decryptFile(encryptedData, record.getEncryptionKey());
+        } catch (Exception e) {
+            log.error("Failed to download record", e);
+            throw new BusinessException("Failed to download record: " + e.getMessage());
+        }
     }
 
     @Override
     public List<RecordResponse> getRecordAccessHistory(Long recordId) {
-        List<AuditLog> auditLogs = auditLogRepository.findByRecordId(recordId);
-
-        return auditLogs.stream()
-                .map(log -> RecordResponse.builder()
-                        .id(log.getRecord().getId())
-                        .patientName(log.getPatient().getFirstName() + " " + log.getPatient().getLastName())
-                        .doctorName(log.getActor().getUsername())
-                        .createdAt(log.getCreatedAt())
+        MedicalRecord record = getRecordById(recordId);
+        return auditService.getAuditLogsByRecord(recordId)
+                .stream()
+                .map(audit -> RecordResponse.builder()
+                        .id(record.getId())
+                        .fileName(record.getFileName())
+                        .accessCount(record.getAccessCount())
                         .build())
                 .collect(Collectors.toList());
-    }
-
-    private void verifyRecordAccess(MedicalRecord record, User currentUser, AccessAction action) {
-        if (currentUser.getRole() == Role.PATIENT) {
-            Patient patient = patientRepository.findByUserId(currentUser.getId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Patient profile not found"));
-            if (!record.getPatient().getId().equals(patient.getId())) {
-                throw new UnauthorizedAccessException("Cannot " + action + " another patient's record");
-            }
-        } else if (currentUser.getRole() == Role.DOCTOR) {
-            Doctor doctor = doctorRepository.findByUserId(currentUser.getId())
-                    .orElseThrow(() -> new ResourceNotFoundException("Doctor profile not found"));
-            if (!consentService.verifyConsent(record.getPatient().getId(), doctor.getId())) {
-                throw new UnauthorizedAccessException("No active consent to " + action + " this record");
-            }
-        }
-    }
-
-    private void createAuditLog(MedicalRecord record, Patient patient, User actor, AccessAction action) {
-        AuditLog auditLog = new AuditLog();
-        auditLog.setRecord(record);
-        auditLog.setPatient(patient);
-        auditLog.setActor(actor);
-        auditLog.setAction(action);
-        auditLog.setIpAddress(request.getRemoteAddr());
-        auditLog.setUserAgent(request.getHeader("User-Agent"));
-        auditLog.setBlockchainTxId(record.getBlockchainTxId());
-
-        Map<String, Object> metadata = new HashMap<>();
-        metadata.put("recordType", record.getRecordType());
-        metadata.put("fileName", record.getFileName());
-        auditLog.setMetadata(metadata);
-
-        auditLogRepository.save(auditLog);
     }
 
     private RecordResponse mapToRecordResponse(MedicalRecord record) {
@@ -292,15 +274,5 @@ public class RecordServiceImpl implements RecordService {
                 .createdAt(record.getCreatedAt())
                 .updatedAt(record.getUpdatedAt())
                 .build();
-    }
-
-    private String generateIpfsHash(String fileName, byte[] content) {
-        // Simulated IPFS hash generation
-        String combined = fileName + Arrays.toString(content) + LocalDateTime.now();
-        return "Qm" + Integer.toHexString(combined.hashCode());
-    }
-
-    private String generateBlockchainTxId() {
-        return "tx_" + UUID.randomUUID().toString().substring(0, 16);
     }
 }
