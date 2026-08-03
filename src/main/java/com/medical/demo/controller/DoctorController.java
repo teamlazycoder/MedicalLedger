@@ -56,6 +56,7 @@ public class DoctorController {
         return ResponseEntity.ok(ApiResponse.success("Consents retrieved", consents));
     }
 
+    //Creating Issue
     @GetMapping("/{id}/records")
     @PreAuthorize("hasRole('DOCTOR')")
     @Operation(summary = "Get records uploaded by doctor")
