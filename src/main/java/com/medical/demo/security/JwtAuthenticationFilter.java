@@ -32,31 +32,44 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             @NonNull HttpServletResponse response,
             @NonNull FilterChain filterChain) throws ServletException, IOException {
 
-        // ✅ SKIP JWT processing for auth endpoints
         String path = request.getServletPath();
+
+        // Skip JWT processing for ALL auth and public endpoints
         if (path.startsWith("/api/v1/auth/") ||
                 path.startsWith("/api/health") ||
                 path.startsWith("/test") ||
                 path.startsWith("/swagger") ||
                 path.startsWith("/v3/api-docs") ||
                 path.startsWith("/h2-console") ||
-                path.startsWith("/error")) {
+                path.startsWith("/error") ||
+                path.startsWith("/api/v1/doctors/search")) {  // Also skip public endpoints
             filterChain.doFilter(request, response);
             return;
         }
 
         String jwt = getJwtFromRequest(request);
 
-        if (StringUtils.hasText(jwt) && jwtTokenProvider.validateToken(jwt)) {
-            String username = jwtTokenProvider.getUsernameFromToken(jwt);
-            UserDetails userDetails = userDetailsService.loadUserByUsername(username);
+        if (StringUtils.hasText(jwt)) {
+            try {
+                if (jwtTokenProvider.validateToken(jwt)) {
+                    String email = jwtTokenProvider.getEmailFromToken(jwt);
+                    UserDetails userDetails = userDetailsService.loadUserByUsername(email);
 
-            UsernamePasswordAuthenticationToken authentication =
-                    new UsernamePasswordAuthenticationToken(
-                            userDetails, null, userDetails.getAuthorities());
-            authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                    UsernamePasswordAuthenticationToken authentication =
+                            new UsernamePasswordAuthenticationToken(
+                                    userDetails, null, userDetails.getAuthorities());
+                    authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
 
-            SecurityContextHolder.getContext().setAuthentication(authentication);
+                    SecurityContextHolder.getContext().setAuthentication(authentication);
+                    log.debug("Set authentication for user: {}", email);
+                } else {
+                    log.warn("Invalid JWT token");
+                    SecurityContextHolder.clearContext();
+                }
+            } catch (Exception ex) {
+                log.error("Authentication error: {}", ex.getMessage());
+                SecurityContextHolder.clearContext();
+            }
         }
 
         filterChain.doFilter(request, response);

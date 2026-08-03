@@ -8,6 +8,7 @@ import com.medical.demo.dto.response.RecordResponse;
 import com.medical.demo.model.ConsentPolicy;
 import com.medical.demo.model.Patient;
 import com.medical.demo.model.User;
+import com.medical.demo.repository.UserRepository;
 import com.medical.demo.service.consent.ConsentService;
 import com.medical.demo.service.patient.PatientService;
 import com.medical.demo.service.record.RecordService;
@@ -17,7 +18,8 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -26,12 +28,12 @@ import java.util.List;
 @RequestMapping("/api/v1/patients")
 @RequiredArgsConstructor
 @Tag(name = "Patient", description = "Patient management APIs")
-@CrossOrigin(origins = "*", allowedHeaders = "*", methods = {RequestMethod.GET, RequestMethod.POST, RequestMethod.PUT, RequestMethod.DELETE, RequestMethod.OPTIONS})
 public class PatientController {
 
     private final PatientService patientService;
     private final ConsentService consentService;
     private final RecordService recordService;
+    private final UserRepository userRepository;
 
     @GetMapping("/{id}")
     @PreAuthorize("hasAnyRole('PATIENT', 'DOCTOR', 'ADMIN')")
@@ -46,8 +48,7 @@ public class PatientController {
     @Operation(summary = "Update patient profile")
     public ResponseEntity<ApiResponse<PatientResponse>> updatePatient(
             @PathVariable Long id,
-            @RequestBody Patient patientDetails,
-            @AuthenticationPrincipal User currentUser) {
+            @RequestBody Patient patientDetails) {
         Patient updatedPatient = patientService.updatePatient(id, patientDetails);
         PatientResponse response = patientService.getPatientDetails(updatedPatient.getId());
         return ResponseEntity.ok(ApiResponse.success("Patient updated successfully", response));
@@ -56,9 +57,12 @@ public class PatientController {
     @GetMapping("/{id}/records")
     @PreAuthorize("hasAnyRole('PATIENT', 'DOCTOR')")
     @Operation(summary = "Get patient medical records")
-    public ResponseEntity<ApiResponse<List<RecordResponse>>> getPatientRecords(
-            @PathVariable Long id,
-            @AuthenticationPrincipal User currentUser) {
+    public ResponseEntity<ApiResponse<List<RecordResponse>>> getPatientRecords(@PathVariable Long id) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        String email = auth.getName();
+        User currentUser = userRepository.findByEmail(email)
+                .orElseThrow(() -> new RuntimeException("User not found"));
+
         List<RecordResponse> records = recordService.getPatientRecords(id, currentUser);
         return ResponseEntity.ok(ApiResponse.success("Records retrieved", records));
     }
@@ -76,8 +80,11 @@ public class PatientController {
     @Operation(summary = "Grant consent to doctor")
     public ResponseEntity<ApiResponse<ConsentResponse>> grantConsent(
             @PathVariable Long id,
-            @Valid @RequestBody ConsentGrantRequest request,
-            @AuthenticationPrincipal User currentUser) {
+            @Valid @RequestBody ConsentGrantRequest request) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        String email = auth.getName();
+        User currentUser = userRepository.findByEmail(email)
+                .orElseThrow(() -> new RuntimeException("User not found"));
 
         ConsentPolicy consentPolicy = consentService.grantConsent(id, request, currentUser);
         ConsentResponse response = consentService.getConsentDetails(consentPolicy.getId());
@@ -89,8 +96,11 @@ public class PatientController {
     @Operation(summary = "Revoke consent")
     public ResponseEntity<ApiResponse<ConsentResponse>> revokeConsent(
             @PathVariable Long patientId,
-            @PathVariable Long consentId,
-            @AuthenticationPrincipal User currentUser) {
+            @PathVariable Long consentId) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        String email = auth.getName();
+        User currentUser = userRepository.findByEmail(email)
+                .orElseThrow(() -> new RuntimeException("User not found"));
 
         ConsentPolicy consentPolicy = consentService.revokeConsent(consentId, patientId, currentUser);
         ConsentResponse response = consentService.getConsentDetails(consentPolicy.getId());

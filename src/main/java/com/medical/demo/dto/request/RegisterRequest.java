@@ -13,7 +13,7 @@ import java.time.LocalDate;
 public class RegisterRequest {
 
     @NotBlank(message = "Username is required")
-    @Size(min = 3, max = 50, message = "Username must be between 3 and 50 characters")
+    @Size(min = 3, max = 50)
     private String username;
 
     @NotBlank(message = "Email is required")
@@ -21,9 +21,7 @@ public class RegisterRequest {
     private String email;
 
     @NotBlank(message = "Password is required")
-    @Size(min = 8, message = "Password must be at least 8 characters")
-    @Pattern(regexp = "^(?=.*[0-9])(?=.*[a-z])(?=.*[A-Z])(?=.*[@#$%^&+=])(?=\\S+$).{8,}$",
-            message = "Password must contain at least one digit, one lowercase, one uppercase, and one special character")
+    @Size(min = 6, message = "Password must be at least 6 characters")
     private String password;
 
     @NotNull(message = "Role is required")
@@ -41,7 +39,6 @@ public class RegisterRequest {
     private String contactNumber;
     private String address;
 
-    // Doctor-specific fields
     private String specialty;
     private String licenseNumber;
     private String hospitalAffiliation;

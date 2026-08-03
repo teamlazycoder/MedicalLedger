@@ -20,7 +20,6 @@ import java.util.List;
 @RequestMapping("/api/v1/doctors")
 @RequiredArgsConstructor
 @Tag(name = "Doctor", description = "Doctor management APIs")
-@CrossOrigin(origins = "*", allowedHeaders = "*", methods = {RequestMethod.GET, RequestMethod.POST, RequestMethod.PUT, RequestMethod.DELETE, RequestMethod.OPTIONS})
 public class DoctorController {
 
     private final DoctorService doctorService;
@@ -44,8 +43,7 @@ public class DoctorController {
 
     @GetMapping("/specialty/{specialty}")
     @Operation(summary = "Get doctors by specialty")
-    public ResponseEntity<ApiResponse<List<DoctorResponse>>> getDoctorsBySpecialty(
-            @PathVariable String specialty) {
+    public ResponseEntity<ApiResponse<List<DoctorResponse>>> getDoctorsBySpecialty(@PathVariable String specialty) {
         List<DoctorResponse> doctors = doctorService.getDoctorsBySpecialty(specialty);
         return ResponseEntity.ok(ApiResponse.success("Doctors retrieved", doctors));
     }

@@ -1,4 +1,3 @@
-
 package com.medical.demo.controller;
 
 import com.medical.demo.dto.request.LoginRequest;
@@ -20,35 +19,35 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/v1/auth")
 @RequiredArgsConstructor
+@CrossOrigin(origins = "*")
 @Tag(name = "Authentication", description = "Authentication management APIs")
-@CrossOrigin(origins = "*", allowedHeaders = "*", methods = {RequestMethod.GET, RequestMethod.POST, RequestMethod.PUT, RequestMethod.DELETE, RequestMethod.OPTIONS})
 public class AuthController {
 
     private final AuthService authService;
 
     @PostMapping("/register")
-    @Operation(summary = "Register a new user", description = "Register as patient or doctor")
+    @Operation(summary = "Register a new user")
     public ResponseEntity<ApiResponse<AuthResponse>> register(@Valid @RequestBody RegisterRequest request) {
         AuthResponse response = authService.register(request);
         return ResponseEntity.ok(ApiResponse.success("Registration successful", response));
     }
 
     @PostMapping("/login")
-    @Operation(summary = "Login user", description = "Authenticate and get JWT token")
+    @Operation(summary = "Login user")
     public ResponseEntity<ApiResponse<AuthResponse>> login(@Valid @RequestBody LoginRequest request) {
         AuthResponse response = authService.login(request);
         return ResponseEntity.ok(ApiResponse.success("Login successful", response));
     }
 
     @PostMapping("/refresh")
-    @Operation(summary = "Refresh JWT token", description = "Get new access token using refresh token")
+    @Operation(summary = "Refresh JWT token")
     public ResponseEntity<ApiResponse<AuthResponse>> refreshToken(@Valid @RequestBody RefreshTokenRequest request) {
         AuthResponse response = authService.refreshToken(request.getRefreshToken());
         return ResponseEntity.ok(ApiResponse.success("Token refreshed successfully", response));
     }
 
     @PostMapping("/logout")
-    @Operation(summary = "Logout user", description = "Invalidate current session")
+    @Operation(summary = "Logout user")
     public ResponseEntity<ApiResponse<Void>> logout(@RequestHeader("Authorization") String bearerToken) {
         String token = bearerToken.substring(7);
         authService.logout(token);
@@ -56,10 +55,11 @@ public class AuthController {
     }
 
     @GetMapping("/me")
-    @Operation(summary = "Get current user", description = "Get authenticated user details")
+    @Operation(summary = "Get current user")
     public ResponseEntity<ApiResponse<UserResponse>> getCurrentUser() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        UserResponse response = authService.getCurrentUser(authentication.getName());
+        String email = authentication.getName(); // This returns email now
+        UserResponse response = authService.getCurrentUser(email);
         return ResponseEntity.ok(ApiResponse.success("User details retrieved", response));
     }
 }

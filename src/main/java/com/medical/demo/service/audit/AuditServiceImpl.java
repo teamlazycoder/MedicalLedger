@@ -1,10 +1,11 @@
 package com.medical.demo.service.audit;
 
-import com.medical.demo.dto.response.AuditLogResponse;
-import com.medical.demo.model.*;
+import com.medical.demo.model.AuditLog;
+import com.medical.demo.model.MedicalRecord;
+import com.medical.demo.model.Patient;
+import com.medical.demo.model.User;
 import com.medical.demo.model.enums.AccessAction;
 import com.medical.demo.repository.AuditLogRepository;
-import com.medical.demo.service.blockchain.BlockchainService;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -15,7 +16,6 @@ import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -23,7 +23,6 @@ import java.util.stream.Collectors;
 public class AuditServiceImpl implements AuditService {
 
     private final AuditLogRepository auditLogRepository;
-    private final BlockchainService blockchainService;
     private final HttpServletRequest request;
 
     @Override
@@ -49,23 +48,13 @@ public class AuditServiceImpl implements AuditService {
             }
 
             auditLog.setMetadata(metadata);
-
-            // Log to blockchain (async)
-            try {
-                Map<String, Object> accessData = new HashMap<>();
-                accessData.put("patientId", patient.getId().toString());
-                accessData.put("actorId", actor.getId().toString());
-                accessData.put("action", action.toString());
-                String txId = blockchainService.logAccess(accessData);
-                auditLog.setBlockchainTxId(txId);
-            } catch (Exception e) {
-                log.warn("Failed to log access to blockchain", e);
-            }
+            auditLog.setCreatedAt(LocalDateTime.now());
 
             auditLogRepository.save(auditLog);
+            log.debug("Audit log created: {} - {}", action, description);
 
         } catch (Exception e) {
-            log.error("Failed to create audit log", e);
+            log.error("Failed to create audit log: {}", e.getMessage(), e);
         }
     }
 
@@ -101,9 +90,7 @@ public class AuditServiceImpl implements AuditService {
 
         report.put("totalLogs", allLogs.size());
         report.put("generatedAt", LocalDateTime.now().toString());
-        report.put("logs", allLogs.stream()
-                .map(this::mapToAuditLogResponse)
-                .collect(Collectors.toList()));
+        report.put("logs", allLogs);
 
         return report;
     }
@@ -114,22 +101,5 @@ public class AuditServiceImpl implements AuditService {
             return request.getRemoteAddr();
         }
         return xfHeader.split(",")[0];
-    }
-
-    private AuditLogResponse mapToAuditLogResponse(AuditLog auditLog) {
-        return AuditLogResponse.builder()
-                .id(auditLog.getId())
-                .recordId(auditLog.getRecord() != null ? auditLog.getRecord().getId() : null)
-                .patientName(auditLog.getPatient() != null ?
-                        auditLog.getPatient().getFirstName() + " " + auditLog.getPatient().getLastName() : null)
-                .actorName(auditLog.getActor().getUsername())
-                .actorRole(auditLog.getActor().getRole().toString())
-                .action(auditLog.getAction())
-                .ipAddress(auditLog.getIpAddress())
-                .userAgent(auditLog.getUserAgent())
-                .blockchainTxId(auditLog.getBlockchainTxId())
-                .metadata(auditLog.getMetadata())
-                .timestamp(auditLog.getCreatedAt())
-                .build();
     }
 }

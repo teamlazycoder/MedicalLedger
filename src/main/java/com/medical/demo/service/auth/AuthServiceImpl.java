@@ -47,7 +47,6 @@ public class AuthServiceImpl implements AuthService {
     public AuthResponse register(RegisterRequest request) {
         log.info("Registering new user with email: {}", request.getEmail());
 
-        // Check if user exists
         if (userRepository.existsByEmail(request.getEmail())) {
             throw new BusinessException("Email already registered");
         }
@@ -55,7 +54,6 @@ public class AuthServiceImpl implements AuthService {
             throw new BusinessException("Username already taken");
         }
 
-        // Create user
         User user = new User();
         user.setUsername(request.getUsername());
         user.setEmail(request.getEmail());
@@ -64,7 +62,6 @@ public class AuthServiceImpl implements AuthService {
         user.setIsActive(true);
         user = userRepository.save(user);
 
-        // Create role-specific profile
         if (request.getRole() == Role.PATIENT) {
             createPatientProfile(user, request);
         } else if (request.getRole() == Role.DOCTOR) {
@@ -72,8 +69,6 @@ public class AuthServiceImpl implements AuthService {
         }
 
         log.info("User registered successfully: {}", user.getEmail());
-
-        // Generate tokens
         return generateAuthResponse(user);
     }
 
@@ -94,7 +89,6 @@ public class AuthServiceImpl implements AuthService {
         userRepository.save(user);
 
         log.info("User logged in successfully: {}", user.getEmail());
-
         return generateAuthResponse(user);
     }
 
@@ -111,26 +105,24 @@ public class AuthServiceImpl implements AuthService {
 
         User user = storedToken.getUser();
         refreshTokenRepository.delete(storedToken);
-
         return generateAuthResponse(user);
     }
 
     @Override
     @Transactional
     public void logout(String token) {
-        String username = jwtTokenProvider.getUsernameFromToken(token);
-        User user = userRepository.findByUsername(username)
+        String email = jwtTokenProvider.getEmailFromToken(token);
+        User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
         refreshTokenRepository.revokeAllUserTokens(user);
         SecurityContextHolder.clearContext();
-
-        log.info("User logged out: {}", username);
+        log.info("User logged out: {}", email);
     }
 
     @Override
-    public UserResponse getCurrentUser(String username) {
-        User user = userRepository.findByUsername(username)
+    public UserResponse getCurrentUser(String email) {
+        User user = userRepository.findByEmail(email)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
         return mapToUserResponse(user);
     }
@@ -162,7 +154,8 @@ public class AuthServiceImpl implements AuthService {
     }
 
     private AuthResponse generateAuthResponse(User user) {
-        String token = jwtTokenProvider.generateToken(user.getUsername(),
+        String token = jwtTokenProvider.generateToken(
+                user.getEmail(),
                 user.getRole().name(),
                 user.getId());
         String refreshToken = generateRefreshToken(user);
@@ -173,7 +166,7 @@ public class AuthServiceImpl implements AuthService {
                 .token(token)
                 .refreshToken(refreshToken)
                 .tokenType("Bearer")
-                .expiresIn(86400000L) // 24 hours
+                .expiresIn(86400000L)
                 .user(userResponse)
                 .build();
     }
